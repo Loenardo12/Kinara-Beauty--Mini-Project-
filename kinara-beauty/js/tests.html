@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Pengujian Fungsi Murni — Kinara Beauty</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%230B1F3A'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='Georgia,serif' font-size='34' font-weight='700' fill='%23FFFFFF'%3EK%3C/text%3E%3C/svg%3E">
+  <style>
+    body {
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      max-width: 780px;
+      margin: 24px auto;
+      padding: 0 16px;
+      background: #F4F8FC;
+      color: #14213D;
+      line-height: 1.5;
+    }
+    h1 {
+      color: #0B1F3A;
+      font-size: 1.5rem;
+      margin-bottom: 8px;
+    }
+    .summary {
+      padding: 12px 16px;
+      border-radius: 10px;
+      font-weight: 600;
+      margin-bottom: 16px;
+      background: #FFFFFF;
+      border: 1px solid #D9E2EF;
+    }
+    .summary.pass {
+      background: #E6EEF8;
+      color: #0B1F3A;
+      border-color: #2F5D9B;
+    }
+    .summary.fail {
+      background: #FEE2E2;
+      color: #B42318;
+      border-color: #FCA5A5;
+    }
+    ul {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 8px;
+    }
+    li {
+      background: #FFFFFF;
+      border: 1px solid #D9E2EF;
+      border-radius: 8px;
+      padding: 10px 12px;
+      font-size: 0.95rem;
+    }
+    li.fail {
+      border-color: #FCA5A5;
+      background: #FEF2F2;
+    }
+  </style>
+</head>
+<body>
+  <h1>Pengujian Fungsi Murni — Kinara Beauty</h1>
+  <div id="summary" class="summary">Menjalankan pengujian...</div>
+  <ul id="results"></ul>
+
+  <script type="module">
+    import { CONFIG } from './config.js';
+    import { hargaAkhir, formatIdr } from './price.js';
+    import { normalize } from './api.js';
+    import { applyFilters, sortProducts } from './filter.js';
+    import { buildWaLink, buildWaLinkCari } from './whatsapp.js';
+    import { readParams, readProdukId } from './url.js';
+    import { esc, getBestsellerIds, getFeaturedProducts, getQtyBounds, renderCard, renderCarousel, renderHeroPreview, renderKategori, renderModal, renderStok } from './ui.js';
+
+    const listEl = document.getElementById('results');
+    const summaryEl = document.getElementById('summary');
+    let lulus = 0;
+    let gagal = 0;
+
+    function assert(kondisi, nama, detail = '') {
+      const li = document.createElement('li');
+      if (kondisi) {
+        lulus += 1;
+        li.textContent = `✅ ${nama}`;
+      } else {
+        gagal += 1;
+        li.className = 'fail';
+        li.textContent = `❌ ${nama}${detail ? ` (${detail})` : ''}`;
+      }
+      listEl.appendChild(li);
+    }
+
+    // --- T1.1: price.js ---
+    const h1 = hargaAkhir(9.99, 10, 16000);
+    assert(h1 === 144000 && h1 % 1000 === 0, 'hargaAkhir(9.99, 10, 16000) dibulatkan ke kelipatan Rp1.000 (144000)', `dapat ${h1}`);
+
+    const h2 = hargaAkhir(10, 0, 16000);
+    assert(h2 === 160000, 'hargaAkhir tanpa diskon menghitung kurs penuh', `dapat ${h2}`);
+
+    const f1 = formatIdr(125000).replace(/\u00A0/g, ' ');
+    assert(f1 === 'Rp 125.000', 'formatIdr(125000) menghasilkan "Rp 125.000"', `dapat "${f1}"`);
+
+    // --- T1.2: api.js (normalize) ---
+    const normReady = normalize({
+      id: 1,
+      title: 'Essence Lash Princess',
+      brand: 'Essence',
+      sku: 'RCH45Q1A',
+      category: 'beauty',
+      price: 9.99,
+      discountPercentage: 10,
+      rating: 4.9,
+      stock: 12,
+      availabilityStatus: 'In Stock',
+      tags: ['beauty', 'mascara'],
+      minimumOrderQuantity: 2,
+    });
+    assert(normReady.categoryLabel === 'Makeup', 'normalize memetakan slug "beauty" menjadi "Makeup"');
+    assert(normReady.stockStatus === 'in_stock', 'normalize memetakan In Stock menjadi "in_stock"');
+    assert(
+      normReady.priceIdr === hargaAkhir(9.99, 10, CONFIG.usdToIdr) &&
+      normReady.originalPriceIdr === hargaAkhir(9.99, 0, CONFIG.usdToIdr),
+      'normalize menghitung priceIdr dan originalPriceIdr sesuai CONFIG.usdToIdr'
+    );
+    assert(normReady.minOrder === 2, 'normalize mengambil minimumOrderQuantity');
+
+    const normLow = normalize({ id: 2, category: 'skin-care', stock: 3, availabilityStatus: 'Low Stock', price: 5 });
+    assert(normLow.stockStatus === 'low_stock' && normLow.categoryLabel === 'Perawatan Kulit', 'normalize memetakan Low Stock & kategori skin-care');
+
+    const normOut = normalize({ id: 3, category: 'fragrances', stock: 0, availabilityStatus: 'In Stock' });
+    assert(normOut.stockStatus === 'out_of_stock' && normOut.title === 'Tanpa nama' && normOut.sku === '-', 'normalize menandai stock 0 sebagai out_of_stock dan mengisi default field kosong');
+
+    // --- T1.3: filter.js ---
+    const sampel = [
+      {
+        id: 1, title: 'Essence Lash Princess', brand: 'Essence', categorySlug: 'beauty',
+        categoryLabel: 'Makeup', tags: ['beauty', 'mascara'], rating: 4.5,
+        stockStatus: 'in_stock', priceIdr: 85000,
+      },
+      {
+        id: 2, title: 'Hydrating Serum', brand: 'Kinara Lab', categorySlug: 'skin-care',
+        categoryLabel: 'Perawatan Kulit', tags: ['serum', 'skincare'], rating: 4.9,
+        stockStatus: 'out_of_stock', priceIdr: 150000,
+      },
+      {
+        id: 3, title: 'Velvet Eau de Parfum', brand: 'Maison', categorySlug: 'fragrances',
+        categoryLabel: 'Parfum', tags: ['perfume', 'floral'], rating: 4.8,
+        stockStatus: 'low_stock', priceIdr: 320000,
+      },
+      {
+        id: 4, title: 'Matte Lip Tint', brand: 'Essence', categorySlug: 'beauty',
+        categoryLabel: 'Makeup', tags: ['lips'], rating: 4.2,
+        stockStatus: 'in_stock', priceIdr: 120000,
+      },
+    ];
+
+    const cariMascara = applyFilters(sampel, { q: 'MASCARA', cat: 'all', harga: 'all', ready: false, urut: 'rekomendasi' });
+    assert(cariMascara.length === 1 && cariMascara[0].id === 1, 'Pencarian "mascara" cocok dengan tag (tidak peka huruf besar/kecil)');
+
+    const urutanDefault = sortProducts(sampel, 'rekomendasi');
+    assert(
+      urutanDefault[urutanDefault.length - 1].id === 2 && urutanDefault[0].id === 3,
+      'Urutan default (rekomendasi) menaruh produk habis di akhir dan ready urut rating tertinggi (BR-01)',
+      `urutan id: ${urutanDefault.map(x => x.id).join(',')}`
+    );
+
+    const filterKombinasi = applyFilters(sampel, { q: 'essence', cat: 'beauty', harga: 'lt100', ready: true, urut: 'termurah' });
+    assert(filterKombinasi.length === 1 && filterKombinasi[0].id === 1, 'Kombinasi AND (cari + kategori + harga <100rb + ready) bekerja bersamaan');
+
+    const filterHargaMid = applyFilters(sampel, { q: '', cat: 'all', harga: '100-250', ready: true, urut: 'rekomendasi' });
+    assert(filterHargaMid.length === 1 && filterHargaMid[0].id === 4, 'Filter harga Rp100rb-250rb + hanya ready menyembunyikan produk habis');
+
+    const urutTermurah = sortProducts(sampel, 'termurah');
+    assert(urutTermurah[0].id === 1 && urutTermurah[urutTermurah.length - 1].id === 3, 'Urutan termurah mengurutkan berdasarkan harga Rupiah menaik');
+
+    const urutTermahal = sortProducts(sampel, 'termahal');
+    assert(urutTermahal[0].id === 3 && urutTermahal[urutTermahal.length - 1].id === 1, 'Urutan termahal mengurutkan berdasarkan harga Rupiah menurun');
+
+    // --- T1.4: whatsapp.js ---
+    const produkKhusus = {
+      id: 99,
+      title: 'Serum C & E #1 *Glow*',
+      brand: 'Kinara & Co',
+      sku: 'KIN-099',
+      priceIdr: 125000,
+      minOrder: 1,
+      stockStatus: 'in_stock',
+    };
+    const waReady = buildWaLink(produkKhusus, 2);
+    const waReadyDecoded = decodeURIComponent(waReady.split('?text=')[1]);
+    assert(waReady.startsWith(`https://wa.me/${CONFIG.waNumber}?text=`), 'buildWaLink memakai nomor dari CONFIG');
+    assert(
+      !waReady.split('?text=')[1].includes('&') &&
+      !waReady.split('?text=')[1].includes('#') &&
+      waReady.includes('%0A') &&
+      waReady.includes('%26') &&
+      waReady.includes('%23'),
+      'Karakter khusus (&, #, baris baru) di pesan WA ter-encode dengan benar'
+    );
+    assert(
+      waReadyDecoded.includes('*Serum C & E #1 *Glow**') &&
+      waReadyDecoded.includes('SKU: KIN-099') &&
+      waReadyDecoded.includes('Jumlah: 2') &&
+      waReadyDecoded.includes('Total:') &&
+      waReadyDecoded.includes('250.000') &&
+      !waReadyDecoded.includes('Link:'),
+      'Pesan WA ready memuat nama produk, SKU, jumlah, harga, total harga, tanpa baris Link'
+    );
+
+    const waDefaultQty = decodeURIComponent(buildWaLink({ ...produkKhusus, minOrder: 5 }).split('?text=')[1]);
+    assert(
+      waDefaultQty.includes('Jumlah: 1') && waDefaultQty.includes('125.000'),
+      'buildWaLink tanpa argumen qty memakai default Jumlah: 1 (bukan minOrder API)'
+    );
+
+    const produkHabis = { ...produkKhusus, id: 100, stockStatus: 'out_of_stock' };
+    const waHabis = buildWaLink(produkHabis);
+    const waHabisDecoded = decodeURIComponent(waHabis.split('?text=')[1]);
+    assert(
+      waHabisDecoded.includes('sedang habis di katalog') &&
+      waHabisDecoded.includes('Kapan restock?') &&
+      waHabisDecoded.includes('SKU: KIN-099'),
+      'Produk habis menghasilkan templat tanya restock (BR-02 / FR-34)'
+    );
+
+    const waCari = buildWaLinkCari('lip balm');
+    assert(
+      decodeURIComponent(waCari.split('?text=')[1]).includes('*lip balm*') &&
+      decodeURIComponent(waCari.split('?text=')[1]).includes('tidak ketemu di katalog'),
+      'buildWaLinkCari memuat kata kunci pencarian (FR-12)'
+    );
+
+    // --- T1.5: url.js ---
+    const parsedUrl = readParams('?q=serum&cat=skin-care&harga=100-250&ready=1&urut=termurah');
+    assert(
+      parsedUrl.q === 'serum' &&
+      parsedUrl.cat === 'skin-care' &&
+      parsedUrl.harga === '100-250' &&
+      parsedUrl.ready === true &&
+      parsedUrl.urut === 'termurah',
+      'readParams membaca semua parameter filter dari URL dengan benar'
+    );
+
+    const parsedDefault = readParams('');
+    assert(
+      parsedDefault.q === '' &&
+      parsedDefault.cat === 'all' &&
+      parsedDefault.harga === 'all' &&
+      parsedDefault.ready === false &&
+      parsedDefault.urut === 'rekomendasi',
+      'readParams mengembalikan nilai default saat query string kosong'
+    );
+
+    // --- T2.1: ui.js (esc) ---
+    const escaped = esc(`<img src="x" onerror='alert(1)'> & text`);
+    assert(
+      escaped === '&lt;img src=&quot;x&quot; onerror=&#39;alert(1)&#39;&gt; &amp; text',
+      'esc() meng-escape karakter HTML berbahaya (NFR-07)',
+      `dapat "${escaped}"`
+    );
+
+    // --- T3: Modal Detail & URL produk ---
+    assert(
+      readProdukId('?cat=beauty&produk=15') === '15' && readProdukId('?cat=beauty') === null,
+      'readProdukId membaca parameter ?produk={id} dari URL'
+    );
+
+    const boundsNormal = getQtyBounds({ minOrder: 5, stock: 25 });
+    assert(
+      boundsNormal.min === 1 && boundsNormal.max === 10 && boundsNormal.initial === 1,
+      'getQtyBounds selalu mulai dari 1 dan maksimal 10 saat stok mencukupi'
+    );
+
+    const boundsStokTerbatas = getQtyBounds({ minOrder: 1, stock: 4 });
+    assert(
+      boundsStokTerbatas.min === 1 && boundsStokTerbatas.max === 4 && boundsStokTerbatas.initial === 1,
+      'getQtyBounds membatasi maksimal sesuai sisa stok bila stok < 10'
+    );
+
+    const modalReadyHtml = renderModal({
+      id: 7, title: 'Glow Serum', brand: 'Kinara', sku: 'SKU-7',
+      categorySlug: 'skin-care', categoryLabel: 'Perawatan Kulit',
+      description: 'Serum ringan', tags: ['serum', 'glow'],
+      rating: 4.8, stock: 8, stockStatus: 'in_stock', minOrder: 2,
+      thumbnail: 'https://example.com/1.jpg',
+      images: ['https://example.com/1.jpg', 'https://example.com/2.jpg'],
+      priceIdr: 120000, originalPriceIdr: 150000, discountPercent: 20,
+      shippingInfo: 'Kirim 1-2 hari', warrantyInfo: '', returnPolicy: 'Retur 7 hari',
+    }, 4);
+    assert(
+      modalReadyHtml.includes('modal-thumbs') &&
+      modalReadyHtml.includes('Pengiriman') &&
+      !modalReadyHtml.includes('Garansi') &&
+      modalReadyHtml.includes('Kebijakan Retur') &&
+      modalReadyHtml.includes('Jumlah%3A%204'),
+      'renderModal menampilkan galeri, hanya info yang ada, dan jumlah terpilih pada tombol WA (T3.1, T3.5)'
+    );
+
+    const modalHabisHtml = renderModal({
+      id: 8, title: 'Soldout Perfume', brand: 'Kinara', sku: 'SKU-8',
+      categorySlug: 'fragrances', categoryLabel: 'Parfum',
+      description: '', tags: [], rating: 4.4, stock: 0, stockStatus: 'out_of_stock',
+      minOrder: 1, thumbnail: '', images: [],
+      priceIdr: 200000, originalPriceIdr: 200000, discountPercent: 0,
+      shippingInfo: '', warrantyInfo: '', returnPolicy: '',
+    });
+    assert(
+      !modalHabisHtml.includes('qty-stepper') && modalHabisHtml.includes('Tanya Restock via WhatsApp'),
+      'renderModal menyembunyikan pemilih jumlah dan menampilkan tombol Tanya Restock saat stok habis (T3.2, BR-02)'
+    );
+
+    // --- T4: Keputusan Bisnis Stok Habis (BR-01 s.d. BR-03) ---
+    const produkRestock = {
+      id: 101, title: 'Rose Velvet Mist', brand: 'Kinara', sku: 'KIN-101',
+      categorySlug: 'fragrances', categoryLabel: 'Parfum',
+      description: 'Wangi lembut mawar', tags: ['parfum'],
+      rating: 4.9, stock: 0, stockStatus: 'out_of_stock', minOrder: 1,
+      thumbnail: 'https://example.com/rose.jpg', images: ['https://example.com/rose.jpg'],
+      priceIdr: 185000, originalPriceIdr: 185000, discountPercent: 0,
+      shippingInfo: '', warrantyInfo: '', returnPolicy: '',
+    };
+    const linkRestock = buildWaLink(produkRestock);
+    const teksRestock = decodeURIComponent(linkRestock.split('?text=')[1]);
+    assert(
+      teksRestock.includes('*Rose Velvet Mist*') &&
+      teksRestock.includes('SKU: KIN-101') &&
+      teksRestock.includes('sedang habis di katalog') &&
+      teksRestock.includes('Kapan restock?') &&
+      !teksRestock.includes('saya mau pesan') &&
+      !teksRestock.includes('Jumlah:'),
+      'T4.5: Produk habis menghasilkan templat restock (bukan templat pesan) sesuai BR-02'
+    );
+
+    const cardHabis = renderCard(produkRestock);
+    assert(
+      cardHabis.includes('product-card--habis') &&
+      cardHabis.includes('>Habis<') &&
+      !cardHabis.includes('card-buy-box') &&
+      cardHabis.includes('Tanya Restock via WhatsApp'),
+      'T4.1 & T4.3: Kartu produk habis tampil dengan foto diredam, label "Habis", tanpa pemilih jumlah, dan tombol "Tanya Restock via WhatsApp"'
+    );
+
+    const cardReadyQty3 = renderCard({ ...produkRestock, stock: 10, stockStatus: 'in_stock', priceIdr: 100000 }, null, '', 3);
+    assert(
+      cardReadyQty3.includes('card-buy-box') &&
+      cardReadyQty3.includes('>3<') &&
+      cardReadyQty3.includes('300.000') &&
+      cardReadyQty3.includes('Jumlah%3A%203'),
+      'Kartu produk ready menampilkan pemilih jumlah, total harga, dan mengirim jumlah terpilih ke tombol WA'
+    );
+
+    const modalHabisLengkap = renderModal(produkRestock);
+    assert(
+      modalHabisLengkap.includes('modal-main-media--habis') &&
+      modalHabisLengkap.includes('>Habis<') &&
+      !modalHabisLengkap.includes('qty-stepper') &&
+      modalHabisLengkap.includes('Tanya Restock via WhatsApp'),
+      'T4.1 & T4.3: Modal produk habis meredam foto, berlabel "Habis", tanpa pemilih jumlah, dan tombol "Tanya Restock via WhatsApp"'
+    );
+
+    const produkMenipis = {
+      ...produkRestock,
+      id: 102,
+      title: 'Dewy Lip Oil',
+      stock: 4,
+      stockStatus: 'low_stock',
+    };
+    assert(
+      renderStok(produkMenipis).includes('Sisa 4') &&
+      renderCard(produkMenipis).includes('Sisa 4') &&
+      renderModal(produkMenipis).includes('Sisa 4'),
+      'T4.4: Produk Low Stock menampilkan label "Sisa n" pada kartu dan modal (BR-03)'
+    );
+
+    // --- T2.11 & T2.12: Kartu Kategori & Label Terlaris ---
+    const topIds = getBestsellerIds([
+      { id: 1, rating: 4.9, stockStatus: 'out_of_stock' },
+      { id: 2, rating: 4.8, stockStatus: 'in_stock' },
+      { id: 3, rating: 4.7, stockStatus: 'low_stock' },
+      { id: 4, rating: 4.6, stockStatus: 'in_stock' },
+      { id: 5, rating: 4.2, stockStatus: 'in_stock' },
+    ]);
+    assert(
+      topIds.size === 3 && !topIds.has(1) && topIds.has(2) && topIds.has(3) && topIds.has(4),
+      'T2.12: getBestsellerIds memilih maksimal 3 produk ready dengan rating tertinggi (FR-42)'
+    );
+
+    const katHtml = renderKategori(sampel, 'beauty', false);
+    assert(
+      katHtml.includes('data-val="beauty"') &&
+      katHtml.includes('data-val="womens-watches"') &&
+      katHtml.includes('cat-card--active') &&
+      katHtml.includes('4 produk') &&
+      katHtml.includes('2 produk'),
+      'T2.11: renderKategori menampilkan semua kartu kategori (termasuk tambahan) dengan jumlah & status aktif (FR-41)'
+    );
+
+    // --- Carousel Produk Unggulan & Diskon ---
+    const sampelCarousel = [
+      { id: 1, title: 'A', categoryLabel: 'Makeup', rating: 4.9, stockStatus: 'out_of_stock', priceIdr: 100000, originalPriceIdr: 150000, discountPercent: 33, minOrder: 1, sku: 'S1', brand: 'B' },
+      { id: 2, title: 'B', categoryLabel: 'Makeup', rating: 4.8, stockStatus: 'in_stock', priceIdr: 90000, originalPriceIdr: 100000, discountPercent: 10, minOrder: 1, sku: 'S2', brand: 'B' },
+      { id: 3, title: 'C', categoryLabel: 'Parfum', rating: 4.3, stockStatus: 'low_stock', stock: 2, priceIdr: 160000, originalPriceIdr: 200000, discountPercent: 20, minOrder: 1, sku: 'S3', brand: 'B' },
+    ];
+    const unggulan = getFeaturedProducts(sampelCarousel, 'unggulan');
+    assert(
+      unggulan.length === 2 && unggulan[0].id === 2 && !unggulan.some(x => x.id === 1),
+      'getFeaturedProducts("unggulan") hanya menampilkan produk ready urut rating tertinggi'
+    );
+    const diskon = getFeaturedProducts(sampelCarousel, 'diskon');
+    assert(
+      diskon.length === 2 && diskon[0].id === 3,
+      'getFeaturedProducts("diskon") mengurutkan produk ready berdasarkan diskon tertinggi'
+    );
+    const carouselDiskonHtml = renderCarousel(sampelCarousel, 'diskon', new Set([2]), false);
+    assert(
+      carouselDiskonHtml.includes('carousel-item') && carouselDiskonHtml.includes('Hemat'),
+      'renderCarousel("diskon") menampilkan kartu carousel dan nominal hemat'
+    );
+
+    const heroBgHtml = renderHeroPreview([
+      { id: 1, title: 'Glow <Serum>', priceIdr: 120000, stockStatus: 'in_stock', thumbnail: 'https://example.com/a.jpg' },
+    ], false);
+    assert(
+      heroBgHtml.includes('hero-bg-track') &&
+      heroBgHtml.includes('Glow &lt;Serum&gt;') &&
+      (heroBgHtml.match(/hero-preview-tile/g) || []).length === 2,
+      'renderHeroPreview menggandakan tile untuk loop mulus dan meng-escape teks API'
+    );
+
+    summaryEl.textContent = `Hasil: ${lulus} lulus, ${gagal} gagal (total ${lulus + gagal} pengujian)`;
+    summaryEl.classList.add(gagal === 0 ? 'pass' : 'fail');
+  </script>
+</body>
+</html>
